@@ -18,14 +18,14 @@ Normally, humans manually turn pumps on and off. But this causes 4 massive real-
 ---
 
 ### 2. What did YOU build? (Your Project Solution)
-You built an **Automated Industrial Brain (SCADA & PLC Simulation)** that controls this entire water system automatically without human error:
+You built an **interactive SCADA and pumping simulation** that demonstrates supervisory monitoring and pump control. It is a software demo, not a safety-certified controller or a connection to live equipment:
 
 ```
 [Underground Sump] 
        │  (Water level sensor watches water height)
        ▼
 [Dual Water Pumps: Lead & Lag]
-       │  (Automatic logic turns them on/off, swaps them to prevent wear)
+       │  (Simulated pump controls and operator-selected duty pump)
        ▼
 [Ultrasonic Flowmeter & Pressure Sensor]
        │  (Monitors water speed and pipe pressure in real time)
@@ -49,7 +49,7 @@ You built an **Automated Industrial Brain (SCADA & PLC Simulation)** that contro
 #### B. Lead-Lag Duty Alternation (Why 2 pumps?)
 * You have two pumps: **Pump 1** and **Pump 2**.
 * If you run only Pump 1 every day, it will break down quickly while Pump 2 sits idle.
-* Your automation logic uses **Lead-Lag cycling**: It runs Pump 1 for one cycle, then automatically switches to Pump 2 for the next cycle. Both pumps share the workload equally, doubling their lifespan.
+* The dashboard lets the operator manually swap the designated lead pump. It does not automatically balance run-hours or prove equal wear.
 
 #### C. Smart Leak & Burst Detection (Mass Balance)
 * Think of it like a bank account: **Money In must equal Money Out**.
@@ -64,13 +64,13 @@ You built an **Automated Industrial Brain (SCADA & PLC Simulation)** that contro
 * Electricity companies charge different rates depending on the time of day:
   * **Night (Off-Peak):** ₹4.2 per unit (Cheap)
   * **Evening (Peak):** ₹9.8 per unit (Very Expensive)
-* Your system has a **Smart Tariff Mode**: It runs the pumps at night to fill the overhead tanks to the brim, and throttles back pumping during expensive peak evening hours. This saves **18.4% in power costs**.
+* The dashboard demonstrates tariff periods and peak-hour load shedding. There is no baseline comparison or tariff optimization study, so no quantified cost-saving claim is supported.
 
 ---
 
 # PART 2: Is this project enough for a technical interview?
 
-### **YES, ABSOLUTELY.** Here is why:
+### Can this project support a technical interview?
 Most candidates list generic academic projects like "To-Do List App", "Face Recognition Attendance", or basic Arduino blink circuits. 
 Interviewers in industrial automation, infrastructure, EPC, and IoT companies (such as SPML, L&T, Siemens, Schneider Electric, ABB, Voltas, Honeywell) look for candidates who understand **real-world industrial systems**:
 1. **Safety Interlocks & Failure Protection** (You implemented Dry-Run and Overfill).
@@ -86,12 +86,12 @@ If you can speak about these 4 points naturally, you will outperform 90% of cand
 
 ```markdown
 AquaFlow: Smart Water SCADA & Automated Pumping Digital Twin
-Technologies: PLC Ladder Logic (IEC 61131-3), Modbus-TCP, SCADA / HMI, Industrial IoT, Python, JavaScript/Canvas
+Technologies: SCADA/HMI simulation, Python, JavaScript, SVG, Chart.js, in-memory Modbus-style register map, CSV telemetry
 * Designed an industrial supervisory control (SCADA) Digital Twin simulation for municipal bulk water distribution and pumping station automation.
-* Implemented automated dual-pump scheduling featuring Lead/Lag duty alternation to balance motor wear, with Low-Low (15%) dry-run cavitation trips and High-High (95%) overfill cutoffs.
+* Built an interactive dual-pump SCADA simulation with manual duty selection and Low-Low (15%) / High-High (95%) protective interlocks.
 * Engineered real-time Mass-Balance leak detection (ΔQ = Intake Flow - Demand Flow) to flag pipeline ruptures and track Non-Revenue Water (NRW).
-* Programmed Time-of-Day (ToD) tariff optimization logic, pre-filling overhead storage reservoirs during off-peak power hours, reducing simulated energy consumption by 18.4%.
-* Developed a 16-bit Modbus-TCP holding register memory map (40001–40015) and automated CSV audit logging for operational compliance.
+* Added a tariff-mode demonstration with peak load shedding; no measured savings are claimed.
+* Developed a local Modbus-style register map and CSV telemetry logger. No Modbus-TCP transport or live PLC/RTU connection is implemented.
 ```
 
 ---
@@ -102,9 +102,9 @@ When the interviewer says: **"Tell me about this Smart Water project on your res
 
 > *"Sir/Ma'am, in municipal water networks, the biggest challenges are pump motor burnouts due to dry running, water wastage from tank overflows, high electricity costs, and undetected underground pipe leaks.*  
 >  
-> *To solve this, I built an end-to-end SCADA and PLC simulation called AquaFlow. It controls two pumps in a Lead-Lag duty cycle so both pumps experience equal wear and tear. It has automatic safety cutoffs: if the underground sump drops below 15%, it immediately trips the pumps to prevent cavitation. When the overhead tank reaches 95%, it cuts off to prevent overflow.*  
+> *To explore this, I built a SCADA and pump-control simulation called AquaFlow. It demonstrates level-based pump control, protective trips, a configurable leak alarm, and tariff-based peak load shedding. I can explain the assumptions and limitations: it is not connected to a PLC or live Modbus device, duty swaps are operator-triggered, and I have not measured energy savings.*
 >  
-> *I also implemented an automated mass-balance algorithm: by comparing the flow pumped into the main pipeline against the water consumed in the district, the system flags pipeline bursts in real-time if losses exceed 15%. Lastly, it schedules pumping during off-peak electricity hours, reducing power costs by around 18%."*
+> *I added a configurable leak scenario that raises an alarm when modeled losses exceed 15%, plus a tariff demonstration that sheds load during peak periods. I have not measured a cost saving, and telemetry is local rather than connected to a Modbus device.*
 
 ---
 
@@ -116,15 +116,15 @@ When the interviewer says: **"Tell me about this Smart Water project on your res
 
 #### Q2: What is the purpose of Lead-Lag alternation?
 **Answer:**  
-*"In a pump house, you typically have at least two pumps: one duty and one standby. If you only run Pump 1, it suffers 100% mechanical wear, bearing fatigue, and heating while Pump 2 remains cold and unlubricated. Lead-Lag alternation automatically swaps the primary role between Pump 1 and Pump 2 after every pumping cycle or operating shift, ensuring equal operating hours on both motors."*
+*"A lead-lag arrangement assigns one pump as duty and another as standby or assist. My demo lets an operator swap the lead designation; automatic run-hour balancing is a possible next step, but is not implemented here."*
 
 #### Q3: How does your leak detection algorithm work?
 **Answer:**  
-*"It uses the Principle of Conservation of Mass (Mass Balance). The ultrasonic flowmeter at the pump house measures total water pumped into the pipeline ($Q_{\text{in}}$). The electromagnetic meter at the consumer district measures water received ($Q_{\text{out}}$). The difference $\Delta Q = Q_{\text{in}} - Q_{\text{out}}$ represents losses. In a healthy pipe, baseline friction and meter error account for under 5%. If $\Delta Q$ suddenly jumps above 15% accompanied by a line pressure drop, the PLC flags an immediate pipeline burst alarm."*
+*"The demo injects a configurable leak flow and calculates its share of pump flow. If modeled loss exceeds 15%, it raises an alarm. A real deployment would compare synchronized inlet and district meter readings and account for normal usage and measurement uncertainty."*
 
 #### Q4: What is Modbus and why did you use it?
 **Answer:**  
-*"Modbus is an open industrial communication protocol widely used in SCADA and PLC systems. I simulated 16-bit Modbus holding registers (40001 to 40015) to store sensor values like Sump Level, OHT Level, Flow Rate, Pressure, and Pump Run Status. This mimics how a real SCADA software (like Wonderware, Siemens WinCC, or Ignition) polls data from field RTUs."*
+*"Modbus is an industrial protocol used between controllers and supervisory systems. My Python code has a local in-memory map of holding-register-style addresses; the browser runs a separate simulation. There is no Modbus TCP client/server or live RTU polling in this project."*
 
 #### Q5: What is Non-Revenue Water (NRW)?
 **Answer:**  
@@ -132,4 +132,4 @@ When the interviewer says: **"Tell me about this Smart Water project on your res
 
 #### Q6: How does Time-of-Day (ToD) tariff optimization save money?
 **Answer:**  
-*"State electricity boards charge variable power rates throughout the 24-hour cycle. Night hours (10 PM to 6 AM) are off-peak and cost roughly ₹4.2/kWh, while peak evening hours (6 PM to 10 PM) cost upwards of ₹9.8/kWh. By programming the system to pre-fill the overhead reservoir during off-peak hours and avoid pumping during peak hours, we cut power costs by over 18%."*
+*"The demo uses illustrative tariff values and can shed load during a peak period when the tank is above its minimum level. It does not compare optimized and baseline schedules, so I cannot claim a savings percentage. A real scheduler needs local tariffs, demand forecasts, storage limits, and pump constraints."*
