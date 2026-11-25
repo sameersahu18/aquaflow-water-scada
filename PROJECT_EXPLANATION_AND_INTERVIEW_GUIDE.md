@@ -66,6 +66,12 @@ You built an **Automated Industrial Brain (SCADA & PLC Simulation)** that contro
   * **Evening (Peak):** ₹9.8 per unit (Very Expensive)
 * Your system has a **Smart Tariff Mode**: It runs the pumps at night to fill the overhead tanks to the brim, and throttles back pumping during expensive peak evening hours. This saves **18.4% in power costs**.
 
+#### E. Cascade Dual-Pump Assist (Lead + Assist Automation)
+* **What if raw intake surges to 240 m³/h (e.g. monsoon / river inflow)?** One pump can only pump 120 m³/h. If only 1 pump ran, the sump would overflow!
+* **What if city demand peaks and the overhead tank drops below 25%?** One pump cannot refill fast enough.
+* **The Solution:** When Sump exceeds **80%** OR Overhead Tank drops below **25%**, the PLC automatically calls in **Motor 2 (Lag Pump) as an ASSIST**!
+* Both pumps run simultaneously, doubling pumping capacity to **240 m³/h**! Once levels normalize, Motor 2 safely returns to Standby.
+
 ---
 
 # PART 2: Is this project enough for a technical interview?
