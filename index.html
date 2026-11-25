@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AquaFlow - Smart Water SCADA & Automated Pumping Digital Twin</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        scada: {
+                            bg: '#0f172a',
+                            panel: '#1e293b',
+                            border: '#334155',
+                            pipe: '#0284c7',
+                            water: '#38bdf8',
+                            alarm: '#ef4444',
+                            warning: '#f59e0b',
+                            running: '#10b981',
+                            accent: '#6366f1'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @keyframes flowPulse {
+            0% { stroke-dashoffset: 40; }
+            100% { stroke-dashoffset: 0; }
+        }
+        .pipe-flow {
+            stroke-dasharray: 8 6;
+            animation: flowPulse 1s linear infinite;
+        }
+        .pipe-stopped {
+            stroke-dasharray: none;
+        }
+        @keyframes spinSlow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .pump-spinning {
+            animation: spinSlow 1.5s linear infinite;
+            transform-origin: center;
+        }
+        .custom-scroll::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen flex flex-col selection:bg-cyan-500 selection:text-white">
+
+    <!-- Top SCADA Header Bar -->
+    <header class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between shadow-md">
+        <div class="flex items-center space-x-4">
+            <div class="flex items-center space-x-2">
+                <div class="w-10 h-10 rounded-lg bg-gradient-to-tr from-cyan-600 to-blue-600 flex items-center justify-center font-black text-xl text-white shadow-lg shadow-cyan-500/20">
+                    A
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+                        AQUAFLOW SCADA
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800">DIGITAL TWIN v2.4</span>
+                    </h1>
+                    <p class="text-xs text-slate-400">Municipal Water Distribution & Automated Pumping Station HMI</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Telemetry Indicators & Clock -->
+        <div class="flex items-center space-x-6 text-sm">
+            <div class="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-md bg-slate-800/80 border border-slate-700">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
+                <span class="text-xs font-medium text-emerald-400">PLC Modbus-TCP: ONLINE</span>
+                <span class="text-xs text-slate-500">|</span>
+                <span class="text-xs text-slate-400" id="scan-rate">Scan: 500ms</span>
+            </div>
+
+            <!-- Time of Day (ToD) Tariff Banner -->
+            <div class="flex items-center space-x-2 px-3 py-1.5 rounded-md border" id="tod-badge">
+                <i data-lucide="zap" class="w-4 h-4"></i>
+                <span class="text-xs font-bold" id="tod-status">Tariff: NORMAL (₹6.5/kWh)</span>
+            </div>
+
+            <!-- Digital Clock -->
+            <div class="text-right">
+                <div class="text-sm font-mono font-bold text-cyan-400" id="scada-clock">00:00:00</div>
+                <div class="text-[10px] text-slate-400" id="scada-date">2026-11-24</div>
+            </div>
+
+            <!-- Emergency Stop Button -->
+            <button id="btn-esd" onclick="toggleESD()" class="px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white font-bold rounded-md shadow-lg shadow-red-600/30 text-xs flex items-center gap-1.5 transition">
+                <i data-lucide="octagon-alert" class="w-4 h-4"></i>
+                <span>ESD SYSTEM</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main SCADA Workspace -->
+    <main class="flex-1 p-4 lg:p-6 grid grid-cols-1 xl:grid-cols-12 gap-5 max-w-[1920px] mx-auto w-full">
+        
+        <!-- Left & Center Column: P&ID Diagram & Controls (8 cols) -->
+        <div class="xl:col-span-8 flex flex-col space-y-5">
+            
+            <!-- SCADA P&ID Interactive Canvas Card -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl flex flex-col relative overflow-hidden">
+                <div class="flex items-center justify-between pb-3 mb-2 border-b border-slate-800">
+                    <div class="flex items-center space-x-3">
+                        <span class="text-sm font-bold text-slate-200 flex items-center gap-2">
+                            <i data-lucide="activity" class="w-4 h-4 text-cyan-400"></i>
+                            P&ID: Raw Water Intake &rarr; Treatment &rarr; Master Balancing Reservoir &rarr; Overhead Tank
+                        </span>
+                    </div>
+
+                    <!-- Mode Control Selector -->
+                    <div class="flex items-center space-x-2 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                        <button onclick="setMode('AUTO')" id="mode-auto" class="px-3 py-1 text-xs font-bold rounded-md bg-cyan-600 text-white shadow transition">
+                            AUTO (PLC Logic)
+                        </button>
+                        <button onclick="setMode('MANUAL')" id="mode-manual" class="px-3 py-1 text-xs font-bold rounded-md text-slate-400 hover:text-white transition">
+                            MANUAL
+                        </button>
+                        <button onclick="setMode('ENERGY')" id="mode-energy" class="px-3 py-1 text-xs font-bold rounded-md text-slate-400 hover:text-white transition">
+                            ToD SAVER
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SVG Process Schematic Flow Diagram -->
+                <div class="w-full bg-slate-950 rounded-lg p-2 border border-slate-800/80 relative overflow-x-auto custom-scroll">
+                    <svg viewBox="0 0 980 430" class="w-full min-w-[850px] h-[380px] select-none" id="scada-svg">
+                        <defs>
+                            <!-- Water Gradient -->
+                            <linearGradient id="waterGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+                                <stop offset="0%" stop-color="#0284c7" stop-opacity="0.9" />
+                                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.7" />
+                            </linearGradient>
+                            <linearGradient id="pipeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#1e293b" />
+                                <stop offset="50%" stop-color="#334155" />
+                                <stop offset="100%" stop-color="#1e293b" />
+                            </linearGradient>
+                            <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                                <feGaussianBlur stdDeviation="3" result="glow" />
+                                <feComposite in="SourceGraphic" in2="glow" operator="over" />
+                            </filter>
+                        </defs>
+
+                        <!-- Background Grid lines -->
+                        <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+                            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#1e293b" stroke-width="0.7" opacity="0.3" />
+                        </pattern>
+                        <rect width="980" height="430" fill="url(#grid)" />
+
+                        <!-- ================= PIPELINES ================= -->
+                        <!-- Sump to Pump Suction Header -->
+                        <path d="M 120 280 L 180 280 L 180 200 L 250 200" fill="none" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+                        <path id="pipe-inflow-1" d="M 120 280 L 180 280 L 180 200 L 250 200" fill="none" stroke="#38bdf8" stroke-width="6" class="pipe-flow" />
+
+                        <!-- Sump to Pump 2 branch -->
+                        <path d="M 180 200 L 180 320 L 250 320" fill="none" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+                        <path id="pipe-inflow-2" d="M 180 200 L 180 320 L 250 320" fill="none" stroke="#38bdf8" stroke-width="6" class="pipe-flow" />
+
+                        <!-- Pump Discharges to Common Header -->
+                        <path d="M 310 200 L 380 200 L 380 260 L 450 260" fill="none" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+                        <path id="pipe-outflow-1" d="M 310 200 L 380 200 L 380 260 L 450 260" fill="none" stroke="#38bdf8" stroke-width="6" class="pipe-flow" />
+
+                        <path d="M 310 320 L 380 320 L 380 260" fill="none" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+                        <path id="pipe-outflow-2" d="M 310 320 L 380 320 L 380 260" fill="none" stroke="#38bdf8" stroke-width="6" class="pipe-flow" />
+
+                        <!-- Common Header through WTP & Flow Meter to OHT -->
+                        <path d="M 450 260 L 520 260 L 520 180 L 730 180 L 730 120" fill="none" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+                        <path id="pipe-main" d="M 450 260 L 520 260 L 520 180 L 730 180 L 730 120" fill="none" stroke="#38bdf8" stroke-width="6" class="pipe-flow" />
+
+                        <!-- OHT Distribution to City (DMA) -->
+                        <path d="M 850 160 L 920 160 L 920 340" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/>
+                        <path id="pipe-dist" d="M 850 160 L 920 160 L 920 340" fill="none" stroke="#38bdf8" stroke-width="4" class="pipe-flow" />
+
+                        <!-- ================= RESERVOIR 1: CLEAR WATER SUMP ================= -->
+                        <g transform="translate(30, 160)">
+                            <!-- Tank Outer Wall -->
+                            <rect x="0" y="0" width="100" height="180" rx="6" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+                            <!-- Water Level Graphic (dynamic height & y) -->
+                            <rect id="sump-water" x="3" y="45" width="94" height="132" rx="4" fill="url(#waterGrad)"/>
+                            <!-- Scale Marks -->
+                            <line x1="8" y1="36" x2="18" y2="36" stroke="#94a3b8" stroke-width="1.5"/>
+                            <text x="22" y="39" fill="#94a3b8" font-size="9" font-family="monospace">100% (HH)</text>
+                            <line x1="8" y1="90" x2="16" y2="90" stroke="#94a3b8" stroke-width="1"/>
+                            <text x="22" y="93" fill="#94a3b8" font-size="9" font-family="monospace">50%</text>
+                            <line x1="8" y1="150" x2="18" y2="150" stroke="#f87171" stroke-width="1.5"/>
+                            <text x="22" y="153" fill="#f87171" font-size="9" font-family="monospace">15% (LL Cutoff)</text>
+
+                            <!-- Label -->
+                            <rect x="5" y="-22" width="90" height="18" rx="3" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+                            <text x="50" y="-10" text-anchor="middle" fill="#38bdf8" font-size="10" font-weight="bold">RAW SUMP [TK-01]</text>
+                            <text id="sump-level-text" x="50" y="105" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="bold" filter="url(#glow)">75%</text>
+                            <text x="50" y="122" text-anchor="middle" fill="#e2e8f0" font-size="10">375,000 L</text>
+                        </g>
+
+                        <!-- ================= PUMP 1 (DUTY / LEAD) ================= -->
+                        <g transform="translate(250, 170)">
+                            <circle cx="30" cy="30" r="28" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+                            <circle id="p1-ring" cx="30" cy="30" r="24" fill="#0f172a" stroke="#10b981" stroke-width="3"/>
+                            <!-- Impeller Blades -->
+                            <g id="p1-impeller" class="pump-spinning" style="transform-origin: 30px 30px;">
+                                <path d="M 30 10 L 30 50 M 10 30 L 50 30 M 16 16 L 44 44 M 16 44 L 44 16" stroke="#10b981" stroke-width="2.5" stroke-linecap="round"/>
+                            </g>
+                            <text x="30" y="70" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="bold">PUMP-01 (LEAD)</text>
+                            <text id="p1-kw" x="30" y="83" text-anchor="middle" fill="#38bdf8" font-size="9" font-family="monospace">18.5 kW | 1450 RPM</text>
+                            <!-- Status Badge -->
+                            <rect id="p1-status-box" x="5" y="-18" width="50" height="14" rx="3" fill="#065f46" stroke="#10b981"/>
+                            <text id="p1-status-text" x="30" y="-8" text-anchor="middle" fill="#a7f3d0" font-size="8" font-weight="bold">RUNNING</text>
+                        </g>
+
+                        <!-- ================= PUMP 2 (STANDBY / LAG) ================= -->
+                        <g transform="translate(250, 290)">
+                            <circle cx="30" cy="30" r="28" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+                            <circle id="p2-ring" cx="30" cy="30" r="24" fill="#0f172a" stroke="#64748b" stroke-width="3"/>
+                            <!-- Impeller Blades -->
+                            <g id="p2-impeller" style="transform-origin: 30px 30px;">
+                                <path d="M 30 10 L 30 50 M 10 30 L 50 30 M 16 16 L 44 44 M 16 44 L 44 16" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/>
+                            </g>
+                            <text x="30" y="70" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="bold">PUMP-02 (LAG)</text>
+                            <text id="p2-kw" x="30" y="83" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="monospace">0.0 kW | 0 RPM</text>
+                            <!-- Status Badge -->
+                            <rect id="p2-status-box" x="5" y="-18" width="50" height="14" rx="3" fill="#334155" stroke="#64748b"/>
+                            <text id="p2-status-text" x="30" y="-8" text-anchor="middle" fill="#cbd5e1" font-size="8" font-weight="bold">STANDBY</text>
+                        </g>
+
+                        <!-- ================= CHECK VALVES & ISOLATION VALVES ================= -->
+                        <!-- Valve 1 -->
+                        <g transform="translate(340, 192)">
+                            <polygon points="0,0 16,8 0,16" fill="#0284c7" />
+                            <polygon points="16,0 0,8 16,16" fill="#0284c7" />
+                            <circle cx="8" cy="8" r="3" fill="#ffffff" />
+                        </g>
+                        <!-- Valve 2 -->
+                        <g transform="translate(340, 312)">
+                            <polygon points="0,0 16,8 0,16" fill="#475569" />
+                            <polygon points="16,0 0,8 16,16" fill="#475569" />
+                            <circle cx="8" cy="8" r="3" fill="#ffffff" />
+                        </g>
+
+                        <!-- ================= WATER TREATMENT PLANT (WTP) INLINE STAGE ================= -->
+                        <g transform="translate(425, 220)">
+                            <rect x="0" y="0" width="75" height="75" rx="8" fill="#1e293b" stroke="#3b82f6" stroke-width="1.5" stroke-dasharray="4 2"/>
+                            <text x="37.5" y="24" text-anchor="middle" fill="#60a5fa" font-size="10" font-weight="bold">WTP STAGE</text>
+                            <text x="37.5" y="42" text-anchor="middle" fill="#94a3b8" font-size="9">Chlorine Dosing</text>
+                            <text id="wtp-cl-disp" x="37.5" y="58" text-anchor="middle" fill="#a7f3d0" font-size="10" font-family="monospace">0.35 ppm Cl₂</text>
+                        </g>
+
+                        <!-- ================= ULTRASONIC FLOW TRANSMITTER (FT-101) ================= -->
+                        <g transform="translate(560, 140)">
+                            <circle cx="20" cy="20" r="18" fill="#0f172a" stroke="#06b6d4" stroke-width="2"/>
+                            <text x="20" y="16" text-anchor="middle" fill="#94a3b8" font-size="8">FT-101</text>
+                            <text id="ft101-flow" x="20" y="27" text-anchor="middle" fill="#22d3ee" font-size="10" font-weight="bold">120</text>
+                            <text x="20" y="50" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="monospace">m³/hr</text>
+                        </g>
+
+                        <!-- ================= PRESSURE TRANSMITTER (PT-101) ================= -->
+                        <g transform="translate(630, 140)">
+                            <circle cx="20" cy="20" r="18" fill="#0f172a" stroke="#a855f7" stroke-width="2"/>
+                            <text x="20" y="16" text-anchor="middle" fill="#94a3b8" font-size="8">PT-101</text>
+                            <text id="pt101-press" x="20" y="27" text-anchor="middle" fill="#c084fc" font-size="10" font-weight="bold">4.2</text>
+                            <text x="20" y="50" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="monospace">bar</text>
+                        </g>
+
+                        <!-- ================= LEAK INJECTION SENSOR POINT (DMA BOUNDARY) ================= -->
+                        <g id="leak-indicator-node" transform="translate(650, 195)" class="hidden">
+                            <polygon points="0,0 12,20 -12,20" fill="#ef4444" class="animate-bounce"/>
+                            <text x="0" y="32" text-anchor="middle" fill="#f87171" font-size="9" font-weight="bold">BURST / LEAK DETECTED</text>
+                            <circle cx="0" cy="0" r="15" fill="none" stroke="#ef4444" stroke-width="2" class="animate-ping"/>
+                        </g>
+
+                        <!-- ================= RESERVOIR 2: OVERHEAD TANK (OHT) ================= -->
+                        <g transform="translate(730, 40)">
+                            <!-- Staging Tower Structure -->
+                            <line x1="20" y1="80" x2="10" y2="280" stroke="#475569" stroke-width="3"/>
+                            <line x1="100" y1="80" x2="110" y2="280" stroke="#475569" stroke-width="3"/>
+                            <line x1="14" y1="170" x2="106" y2="170" stroke="#475569" stroke-width="2"/>
+                            <line x1="12" y1="230" x2="108" y2="230" stroke="#475569" stroke-width="2"/>
+                            <line x1="14" y1="170" x2="108" y2="230" stroke="#334155" stroke-width="1.5"/>
+                            <line x1="106" y1="170" x2="12" y2="230" stroke="#334155" stroke-width="1.5"/>
+
+                            <!-- Elevated Tank Bowl -->
+                            <rect x="0" y="0" width="120" height="90" rx="8" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+                            <!-- Water Level Graphic -->
+                            <rect id="oht-water" x="3" y="45" width="114" height="42" rx="4" fill="url(#waterGrad)"/>
+
+                            <!-- High-High and Low thresholds -->
+                            <line x1="6" y1="10" x2="16" y2="10" stroke="#f87171" stroke-width="1.5"/>
+                            <text x="20" y="13" fill="#f87171" font-size="8" font-family="monospace">95% (HH Stop)</text>
+                            <line x1="6" y1="65" x2="16" y2="65" stroke="#38bdf8" stroke-width="1.5"/>
+                            <text x="20" y="68" fill="#38bdf8" font-size="8" font-family="monospace">30% (LL Start)</text>
+
+                            <!-- Label -->
+                            <rect x="15" y="-22" width="90" height="18" rx="3" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+                            <text x="60" y="-10" text-anchor="middle" fill="#38bdf8" font-size="10" font-weight="bold">OHT ZONE-3 [TK-02]</text>
+                            <text id="oht-level-text" x="60" y="52" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="bold" filter="url(#glow)">48%</text>
+                            <text x="60" y="70" text-anchor="middle" fill="#e2e8f0" font-size="9">Cap: 500,000 L</text>
+                        </g>
+
+                        <!-- ================= CONSUMER DISTRIBUTION DISTRICT (DMA) ================= -->
+                        <g transform="translate(860, 310)">
+                            <rect x="0" y="0" width="110" height="70" rx="6" fill="#1e293b" stroke="#0ea5e9" stroke-width="1.5"/>
+                            <text x="55" y="20" text-anchor="middle" fill="#38bdf8" font-size="10" font-weight="bold">DISTRICT DMA-04</text>
+                            <text x="55" y="38" text-anchor="middle" fill="#94a3b8" font-size="9">Consumer Demand</text>
+                            <text id="dma-flow-text" x="55" y="55" text-anchor="middle" fill="#34d399" font-size="12" font-family="monospace">112 m³/hr</text>
+                        </g>
+
+                    </svg>
+                </div>
+
+                <!-- Simulation Interactive Trigger Controls -->
+                <div class="mt-4 pt-3 border-t border-slate-800 grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex flex-col justify-between">
+                        <label class="text-xs text-slate-400 font-semibold mb-1 flex items-center justify-between">
+                            <span>DMA Consumer Demand</span>
+                            <span id="demand-val" class="text-cyan-400 font-mono">110 m³/h</span>
+                        </label>
+                        <input id="slider-demand" type="range" min="30" max="220" value="110" oninput="updateDemand(this.value)" class="w-full accent-cyan-500 cursor-pointer">
+                    </div>
+
+                    <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex flex-col justify-between">
+                        <label class="text-xs text-slate-400 font-semibold mb-1 flex items-center justify-between">
+                            <span>Sump Natural Inflow</span>
+                            <span id="inflow-val" class="text-cyan-400 font-mono">130 m³/h</span>
+                        </label>
+                        <input id="slider-inflow" type="range" min="0" max="250" value="130" oninput="updateInflow(this.value)" class="w-full accent-cyan-500 cursor-pointer">
+                    </div>
+
+                    <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex flex-col justify-between">
+                        <label class="text-xs text-slate-400 font-semibold mb-1 flex items-center justify-between">
+                            <span>Simulate Burst / Leak</span>
+                            <span id="leak-status" class="text-emerald-400 font-mono">0 m³/h</span>
+                        </label>
+                        <button onclick="toggleLeak()" id="btn-leak" class="w-full py-1 text-xs font-bold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                            Trigger 35 m³/h Leak
+                        </button>
+                    </div>
+
+                    <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex flex-col justify-between">
+                        <label class="text-xs text-slate-400 font-semibold mb-1">Manual Pump Toggle</label>
+                        <div class="flex space-x-1.5">
+                            <button onclick="togglePumpManual(1)" id="btn-pump1" class="flex-1 py-1 text-[11px] font-bold rounded bg-emerald-600 text-white shadow">P1</button>
+                            <button onclick="togglePumpManual(2)" id="btn-pump2" class="flex-1 py-1 text-[11px] font-bold rounded bg-slate-800 text-slate-300">P2</button>
+                            <button onclick="triggerFault()" class="px-2 py-1 text-[11px] font-bold rounded bg-amber-600/80 hover:bg-amber-600 text-white" title="Trip Overload">Fault</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Real-time SCADA Telemetry KPI Cards -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="bg-slate-900 border border-slate-800 p-3.5 rounded-xl shadow-md">
+                    <div class="flex items-center justify-between text-xs text-slate-400">
+                        <span>PUMP ENERGY (TODAY)</span>
+                        <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-100 mt-1" id="kpi-kwh">142.8 kWh</div>
+                    <div class="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
+                        <i data-lucide="trending-down" class="w-3 h-3"></i>
+                        <span>-18.4% via Lead-Lag Logic</span>
+                    </div>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 p-3.5 rounded-xl shadow-md">
+                    <div class="flex items-center justify-between text-xs text-slate-400">
+                        <span>NON-REVENUE WATER (NRW)</span>
+                        <i data-lucide="droplet-off" class="w-4 h-4 text-red-400"></i>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-100 mt-1" id="kpi-nrw">4.2 %</div>
+                    <div class="text-[11px] text-slate-400 mt-1" id="kpi-nrw-status">Within Industry Benchmark (&lt;15%)</div>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 p-3.5 rounded-xl shadow-md">
+                    <div class="flex items-center justify-between text-xs text-slate-400">
+                        <span>PIPELINE HYDRAULIC HEAD</span>
+                        <i data-lucide="gauge" class="w-4 h-4 text-purple-400"></i>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-100 mt-1" id="kpi-head">42.8 m</div>
+                    <div class="text-[11px] text-purple-300 mt-1">Design Head: 45.0 m</div>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 p-3.5 rounded-xl shadow-md">
+                    <div class="flex items-center justify-between text-xs text-slate-400">
+                        <span>WATER QUALITY INDEX</span>
+                        <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-emerald-400 mt-1">98.5 / 100</div>
+                    <div class="text-[11px] text-slate-400 mt-1">pH: 7.2 | Turbidity: 0.6 NTU</div>
+                </div>
+            </div>
+
+            <!-- SCADA Trends Graph Card -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="flex items-center space-x-2">
+                        <i data-lucide="line-chart" class="w-4 h-4 text-cyan-400"></i>
+                        <h2 class="text-sm font-bold text-slate-200">Real-Time Telemetry Historical Trend (OHT Level vs Hydraulic Pressure)</h2>
+                    </div>
+                    <div class="text-xs text-slate-400 font-mono">Sampling: 1 sec</div>
+                </div>
+                <div class="h-44 w-full">
+                    <canvas id="scadaTrendChart"></canvas>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Right Column: Alarms, PLC Logic Inspector & Reports (4 cols) -->
+        <div class="xl:col-span-4 flex flex-col space-y-5">
+            
+            <!-- Real-time SCADA Alarm Console -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl flex flex-col h-[320px]">
+                <div class="flex items-center justify-between pb-2 border-b border-slate-800">
+                    <div class="flex items-center space-x-2">
+                        <i data-lucide="bell" class="w-4 h-4 text-amber-400 animate-pulse"></i>
+                        <span class="text-sm font-bold text-slate-200">SCADA Event & Alarm Engine</span>
+                    </div>
+                    <div class="flex items-center space-x-1.5">
+                        <button onclick="clearAlarms()" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Clear</button>
+                        <span id="alarm-count" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">ALL NORMAL</span>
+                    </div>
+                </div>
+
+                <!-- Alarm list table -->
+                <div class="flex-1 overflow-y-auto mt-2 space-y-2 pr-1 custom-scroll" id="alarm-feed">
+                    <div class="p-2 rounded bg-slate-950/60 border border-slate-800/80 text-xs flex items-start gap-2">
+                        <span class="text-emerald-400 font-bold">[INFO]</span>
+                        <div class="flex-1">
+                            <p class="text-slate-300 font-medium">SCADA System Initialized. Modbus TCP Master polling RTU-01.</p>
+                            <span class="text-[10px] text-slate-500 font-mono">01:27:00</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PLC Ladder Logic & Interlock Inspector -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl flex flex-col">
+                <div class="flex items-center justify-between pb-2 border-b border-slate-800 mb-3">
+                    <div class="flex items-center space-x-2">
+                        <i data-lucide="cpu" class="w-4 h-4 text-indigo-400"></i>
+                        <span class="text-sm font-bold text-slate-200">PLC Interlock & Logic Matrix</span>
+                    </div>
+                    <span class="text-[10px] font-mono text-cyan-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">IEC 61131-3</span>
+                </div>
+
+                <div class="space-y-2 text-xs">
+                    <!-- Interlock 1: Dry Run Protection -->
+                    <div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                        <div>
+                            <div class="font-semibold text-slate-200">Dry-Run Trip [I:0.1]</div>
+                            <div class="text-[11px] text-slate-400">Sump Level &gt; 15% (LL Trip Threshold)</div>
+                        </div>
+                        <span id="logic-dryrun" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">CLOSED (HEALTHY)</span>
+                    </div>
+
+                    <!-- Interlock 2: Tank Full Overflow Cutoff -->
+                    <div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                        <div>
+                            <div class="font-semibold text-slate-200">OHT High-High Cutoff [I:0.2]</div>
+                            <div class="text-[11px] text-slate-400">OHT Level &lt; 95% Cutoff</div>
+                        </div>
+                        <span id="logic-overflow" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">CLOSED (PERMITTED)</span>
+                    </div>
+
+                    <!-- Interlock 3: Lead-Lag Cyclic Swap -->
+                    <div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                        <div>
+                            <div class="font-semibold text-slate-200">Duty Alternation Engine</div>
+                            <div class="text-[11px] text-slate-400">Current Lead: <span id="lead-name" class="text-cyan-400 font-bold">PUMP 1</span> | Cycles: <span id="cycle-count" class="font-mono">14</span></div>
+                        </div>
+                        <button onclick="manualCycleSwap()" class="px-2 py-1 text-[10px] font-bold rounded bg-cyan-900/60 hover:bg-cyan-900 text-cyan-300 border border-cyan-700">Swap Duty</button>
+                    </div>
+
+                    <!-- Interlock 4: Mass-Balance Leak Detection -->
+                    <div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                        <div>
+                            <div class="font-semibold text-slate-200">Mass-Balance Anomaly Check</div>
+                            <div class="text-[11px] text-slate-400">ΔQ = Inflow (FT-101) - DMA Flow</div>
+                        </div>
+                        <span id="logic-massbalance" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">BALANCED (&lt;5%)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Project Portfolio & Report Export Card -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center space-x-2 mb-2">
+                        <i data-lucide="file-check" class="w-4 h-4 text-emerald-400"></i>
+                        <span class="text-sm font-bold text-slate-200">Operational Audit & Telemetry Export</span>
+                    </div>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Export real-time supervisory telemetry log with timestamped flow, line pressure, pump status, and leak detection records for operational auditing.
+                    </p>
+                </div>
+                <div class="mt-3 flex space-x-2">
+                    <button onclick="exportAuditLog()" class="flex-1 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-600/20 transition">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Export CSV Telemetry</span>
+                    </button>
+                    <button onclick="openResumeGuide()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-xs border border-slate-700 transition" title="View System Architecture & Interview Guide">
+                        <i data-lucide="book-open" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+    </main>
+
+    <!-- Footer Bar -->
+    <footer class="bg-slate-900 border-t border-slate-800 px-6 py-2.5 text-xs text-slate-500 flex flex-wrap items-center justify-between">
+        <div class="flex items-center space-x-4">
+            <span>Project: <strong class="text-slate-300">AquaFlow Smart Water SCADA Digital Twin</strong></span>
+            <span>&bull;</span>
+            <span>Protocol: <strong class="text-slate-300">Modbus-TCP / Industrial IoT Telemetry</strong></span>
+            <span>&bull;</span>
+            <span>Target: <strong class="text-cyan-400">Municipal Water Transmission & Pump Automation</strong></span>
+        </div>
+        <div class="text-[11px] text-slate-400">
+            Interactive SCADA Digital Twin for Process Control Engineering
+        </div>
+    </footer>
+
+    <!-- JavaScript SCADA Engine Simulation Logic -->
+    <script>
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // SCADA System State
+        const state = {
+            mode: 'AUTO', // AUTO, MANUAL, ENERGY (ToD)
+            esdActive: false,
+            sumpLevel: 75.0, // 0 to 100% (capacity 500,000 L)
+            ohtLevel: 48.0,  // 0 to 100% (capacity 500,000 L)
+            pump1: { running: true, lead: true, powerKw: 18.5, rpm: 1450, fault: false },
+            pump2: { running: false, lead: false, powerKw: 0, rpm: 0, fault: false },
+            flowRate: 120.0, // m3/hr through FT-101
+            dmaDemand: 110.0, // m3/hr consumed by city
+            sumpInflow: 130.0, // m3/hr natural raw intake
+            leakFlow: 0.0, // m3/hr injected leak
+            pressureBar: 4.2, // PT-101 pipeline pressure
+            chlorinePpm: 0.35,
+            turbidityNtu: 0.6,
+            energyAccumKwh: 142.8,
+            cycleCount: 14,
+            todTariff: 'NORMAL', // OFF_PEAK, NORMAL, PEAK
+            tariffCostPerKwh: 6.5,
+            alarmHistory: [],
+            telemetryLog: []
+        };
+
+        // Initialize Trend Chart
+        const ctx = document.getElementById('scadaTrendChart').getContext('2d');
+        const labels = Array.from({length: 20}, (_, i) => `-${20-i}s`);
+        const initialOhtData = Array(20).fill(48);
+        const initialPressData = Array(20).fill(4.2);
+
+        const trendChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: 'OHT Level (%)',
+                        data: initialOhtData,
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.3,
+                        yAxisID: 'y',
+                        fill: true,
+                        pointRadius: 0
+                    },
+                    {
+                        label: 'Pressure (bar)',
+                        data: initialPressData,
+                        borderColor: '#c084fc',
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        borderDash: [4, 4],
+                        tension: 0.3,
+                        yAxisID: 'y1',
+                        pointRadius: 0
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    x: {
+                        ticks: { color: '#64748b', font: { size: 10 } },
+                        grid: { color: '#1e293b' }
+                    },
+                    y: {
+                        type: 'linear',
+                        display: true,
+                        position: 'left',
+                        min: 0,
+                        max: 100,
+                        ticks: { color: '#38bdf8', font: { size: 10 } },
+                        grid: { color: '#1e293b' },
+                        title: { display: true, text: 'Level %', color: '#38bdf8', font: { size: 10 } }
+                    },
+                    y1: {
+                        type: 'linear',
+                        display: true,
+                        position: 'right',
+                        min: 0,
+                        max: 8,
+                        grid: { drawOnChartArea: false },
+                        ticks: { color: '#c084fc', font: { size: 10 } },
+                        title: { display: true, text: 'Pressure (bar)', color: '#c084fc', font: { size: 10 } }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } }
+                    }
+                }
+            }
+        });
+
+        // Add SCADA Alarm
+        function addAlarm(type, message) {
+            const time = new Date().toTimeString().split(' ')[0];
+            state.alarmHistory.unshift({ type, message, time });
+            if (state.alarmHistory.length > 30) state.alarmHistory.pop();
+
+            const feed = document.getElementById('alarm-feed');
+            const colorMap = {
+                'CRITICAL': 'text-red-400 bg-red-950/40 border-red-800',
+                'WARNING': 'text-amber-400 bg-amber-950/40 border-amber-800',
+                'INFO': 'text-emerald-400 bg-slate-950/60 border-slate-800'
+            };
+
+            const div = document.createElement('div');
+            div.className = `p-2 rounded border text-xs flex items-start gap-2 ${colorMap[type] || colorMap['INFO']}`;
+            div.innerHTML = `
+                <span class="font-bold">[${type}]</span>
+                <div class="flex-1">
+                    <p class="text-slate-200 font-medium">${message}</p>
+                    <span class="text-[10px] text-slate-500 font-mono">${time}</span>
+                </div>
+            `;
+            feed.insertBefore(div, feed.firstChild);
+
+            // Update badge
+            const countBadge = document.getElementById('alarm-count');
+            const criticals = state.alarmHistory.filter(a => a.type === 'CRITICAL').length;
+            if (criticals > 0) {
+                countBadge.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-950 text-red-400 border border-red-800 animate-pulse";
+                countBadge.innerText = `${criticals} CRITICAL ALARMS`;
+            } else if (state.alarmHistory.some(a => a.type === 'WARNING')) {
+                countBadge.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800";
+                countBadge.innerText = `WARNING ACTIVE`;
+            } else {
+                countBadge.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800";
+                countBadge.innerText = `ALL NORMAL`;
+            }
+        }
+
+        function clearAlarms() {
+            state.alarmHistory = [];
+            document.getElementById('alarm-feed').innerHTML = `
+                <div class="p-2 rounded bg-slate-950/60 border border-slate-800/80 text-xs flex items-start gap-2">
+                    <span class="text-slate-500 font-bold">[INFO]</span>
+                    <div class="flex-1">
+                        <p class="text-slate-400">Alarm buffer cleared by operator.</p>
+                        <span class="text-[10px] text-slate-500 font-mono">${new Date().toTimeString().split(' ')[0]}</span>
+                    </div>
+                </div>
+            `;
+            const countBadge = document.getElementById('alarm-count');
+            countBadge.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800";
+            countBadge.innerText = "ALL NORMAL";
+        }
+
+        // Mode Switching
+        function setMode(mode) {
+            state.mode = mode;
+            ['mode-auto', 'mode-manual', 'mode-energy'].forEach(id => {
+                const el = document.getElementById(id);
+                el.className = "px-3 py-1 text-xs font-bold rounded-md text-slate-400 hover:text-white transition";
+            });
+
+            if (mode === 'AUTO') {
+                document.getElementById('mode-auto').className = "px-3 py-1 text-xs font-bold rounded-md bg-cyan-600 text-white shadow";
+                addAlarm('INFO', 'SCADA Mode set to AUTO: Dual-pump cyclic lead-lag logic engaged.');
+            } else if (mode === 'MANUAL') {
+                document.getElementById('mode-manual').className = "px-3 py-1 text-xs font-bold rounded-md bg-amber-600 text-white shadow";
+                addAlarm('WARNING', 'SCADA Mode set to MANUAL: Automatic interlock override active.');
+            } else if (mode === 'ENERGY') {
+                document.getElementById('mode-energy').className = "px-3 py-1 text-xs font-bold rounded-md bg-emerald-600 text-white shadow";
+                addAlarm('INFO', 'ToD Tariff Optimizer engaged: Prioritizing pumping during off-peak rate.');
+            }
+        }
+
+        // Emergency Shutdown Toggle
+        function toggleESD() {
+            state.esdActive = !state.esdActive;
+            const btn = document.getElementById('btn-esd');
+            if (state.esdActive) {
+                btn.className = "px-4 py-2 bg-red-700 animate-pulse text-white font-black rounded-md shadow-lg shadow-red-600/50 text-xs flex items-center gap-1.5 border-2 border-white";
+                btn.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4"></i><span>ESD TRIPPED</span>`;
+                state.pump1.running = false;
+                state.pump2.running = false;
+                addAlarm('CRITICAL', 'EMERGENCY SHUTDOWN (ESD) TRIGGERED! All pump motors de-energized.');
+            } else {
+                btn.className = "px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white font-bold rounded-md shadow-lg shadow-red-600/30 text-xs flex items-center gap-1.5 transition";
+                btn.innerHTML = `<i data-lucide="octagon-alert" class="w-4 h-4"></i><span>ESD SYSTEM</span>`;
+                addAlarm('INFO', 'ESD Reset. Returning to normal interlock scanning.');
+            }
+            lucide.createIcons();
+        }
+
+        // Demand & Inflow Sliders
+        function updateDemand(val) {
+            state.dmaDemand = parseFloat(val);
+            document.getElementById('demand-val').innerText = `${val} m³/h`;
+        }
+
+        function updateInflow(val) {
+            state.sumpInflow = parseFloat(val);
+            document.getElementById('inflow-val').innerText = `${val} m³/h`;
+        }
+
+        // Leak Simulator
+        function toggleLeak() {
+            if (state.leakFlow === 0) {
+                state.leakFlow = 38.0;
+                document.getElementById('btn-leak').innerText = "Stop Leak Injection";
+                document.getElementById('btn-leak').className = "w-full py-1 text-xs font-bold rounded bg-red-600 text-white shadow animate-pulse";
+                document.getElementById('leak-status').innerText = "38 m³/h (BURST)";
+                document.getElementById('leak-status').className = "text-red-400 font-mono font-bold";
+                document.getElementById('leak-indicator-node').classList.remove('hidden');
+                addAlarm('CRITICAL', 'Mass-Balance Discrepancy! Inflow exceeds consumption by 38 m³/h. Pipeline burst detected at Ch. 4+250km.');
+            } else {
+                state.leakFlow = 0;
+                document.getElementById('btn-leak').innerText = "Trigger 35 m³/h Leak";
+                document.getElementById('btn-leak').className = "w-full py-1 text-xs font-bold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition";
+                document.getElementById('leak-status').innerText = "0 m³/h";
+                document.getElementById('leak-status').className = "text-emerald-400 font-mono";
+                document.getElementById('leak-indicator-node').classList.add('hidden');
+                addAlarm('INFO', 'Pipeline leak repaired/cleared. Flow balance restored.');
+            }
+        }
+
+        // Manual Pump Button
+        function togglePumpManual(pNum) {
+            if (state.esdActive) {
+                alert("Cannot operate pump: ESD (Emergency Shutdown) is active!");
+                return;
+            }
+            const p = pNum === 1 ? state.pump1 : state.pump2;
+            p.running = !p.running;
+            addAlarm('INFO', `Pump-0${pNum} manual toggle: ${p.running ? 'STARTED' : 'STOPPED'}`);
+        }
+
+        // Fault Injection
+        function triggerFault() {
+            state.pump1.fault = !state.pump1.fault;
+            if (state.pump1.fault) {
+                state.pump1.running = false;
+                addAlarm('CRITICAL', 'PUMP-01 Thermal Overload Trip (Relay 49)! Automatic failover initiated.');
+                // Auto switch to Pump 2 if in AUTO mode
+                if (state.mode === 'AUTO' && !state.esdActive) {
+                    state.pump2.running = true;
+                    addAlarm('INFO', 'AUTO-FAILOVER: Standby Pump-02 started to maintain transmission pressure.');
+                }
+            } else {
+                addAlarm('INFO', 'PUMP-01 Fault Reset. Motor protection healthy.');
+            }
+        }
+
+        // Cyclic Lead-Lag Swap
+        function manualCycleSwap() {
+            state.pump1.lead = !state.pump1.lead;
+            state.pump2.lead = !state.pump2.lead;
+            state.cycleCount++;
+            document.getElementById('lead-name').innerText = state.pump1.lead ? 'PUMP 1' : 'PUMP 2';
+            document.getElementById('cycle-count').innerText = state.cycleCount;
+
+            if (state.mode === 'AUTO') {
+                if (state.pump1.lead) {
+                    state.pump1.running = true;
+                    state.pump2.running = false;
+                } else {
+                    state.pump2.running = true;
+                    state.pump1.running = false;
+                }
+            }
+            addAlarm('INFO', `Lead-Lag Swap executed. New Lead: ${state.pump1.lead ? 'Pump-01' : 'Pump-02'}`);
+        }
+
+        // Export CSV Telemetry Log
+        function exportAuditLog() {
+            const rows = [
+                ["Timestamp", "Sump_Level_Pct", "OHT_Level_Pct", "FT101_Flow_m3h", "PT101_Pressure_bar", "Pump1_Status", "Pump2_Status", "Active_Power_kW", "Leak_Flow_m3h", "Tariff_Rate"]
+            ];
+
+            const now = new Date();
+            for (let i = 20; i >= 0; i--) {
+                const t = new Date(now.getTime() - i * 5000).toISOString();
+                rows.push([
+                    t,
+                    state.sumpLevel.toFixed(1),
+                    state.ohtLevel.toFixed(1),
+                    state.flowRate.toFixed(1),
+                    state.pressureBar.toFixed(2),
+                    state.pump1.running ? "RUNNING" : (state.pump1.fault ? "FAULT" : "STOPPED"),
+                    state.pump2.running ? "RUNNING" : "STANDBY",
+                    (state.pump1.running ? 18.5 : 0 + (state.pump2.running ? 18.5 : 0)).toFixed(1),
+                    state.leakFlow.toFixed(1),
+                    state.tariffCostPerKwh
+                ]);
+            }
+
+            let csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", `AquaFlow_SCADA_Telemetry_Log_${new Date().toISOString().slice(0,10)}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        function openResumeGuide() {
+            window.open('PROJECT_EXPLANATION_AND_INTERVIEW_GUIDE.md', '_blank');
+        }
+
+        // Main SCADA Engine Tick (Runs every 1000ms)
+        setInterval(() => {
+            // Update Clock
+            const now = new Date();
+            document.getElementById('scada-clock').innerText = now.toTimeString().split(' ')[0];
+            document.getElementById('scada-date').innerText = now.toISOString().slice(0, 10);
+
+            // Time of Day (ToD) tariff simulation based on mock hours
+            const hr = now.getHours();
+            const todBadge = document.getElementById('tod-badge');
+            const todStatus = document.getElementById('tod-status');
+
+            if (hr >= 22 || hr < 6) {
+                state.todTariff = 'OFF_PEAK';
+                state.tariffCostPerKwh = 4.2;
+                todBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-md border border-emerald-600 bg-emerald-950/60 text-emerald-400";
+                todStatus.innerText = "ToD Tariff: OFF-PEAK (₹4.2/kWh) - OPTIMAL PUMPING";
+            } else if (hr >= 18 && hr < 22) {
+                state.todTariff = 'PEAK';
+                state.tariffCostPerKwh = 9.8;
+                todBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-md border border-amber-600 bg-amber-950/60 text-amber-400";
+                todStatus.innerText = "ToD Tariff: PEAK (₹9.8/kWh) - SHED LOAD";
+            } else {
+                state.todTariff = 'NORMAL';
+                state.tariffCostPerKwh = 6.5;
+                todBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-800 text-slate-300";
+                todStatus.innerText = "ToD Tariff: NORMAL (₹6.5/kWh)";
+            }
+
+            // PLC Interlock Logic in AUTO Mode
+            if (state.mode === 'AUTO' && !state.esdActive) {
+                // 1. Dry Run Low-Low Protection (Cut off pumps if sump < 15%)
+                if (state.sumpLevel <= 15.0) {
+                    if (state.pump1.running || state.pump2.running) {
+                        state.pump1.running = false;
+                        state.pump2.running = false;
+                        addAlarm('CRITICAL', 'INTERLOCK TRIP: Sump Low-Low (15%) Level reached. Pumps tripped to prevent impeller cavitation!');
+                    }
+                } 
+                // 2. High-High Overfill Cutoff (Cut off pumps if OHT >= 95%)
+                else if (state.ohtLevel >= 95.0) {
+                    if (state.pump1.running || state.pump2.running) {
+                        state.pump1.running = false;
+                        state.pump2.running = false;
+                        addAlarm('WARNING', 'INTERLOCK CUTOFF: OHT High-High (95%) reached. Pumping stopped to prevent overflow.');
+                    }
+                }
+                // 3. Normal Lead-Lag Level Based Trigger (Start pump when OHT < 40%)
+                else if (state.ohtLevel <= 40.0) {
+                    if (!state.pump1.running && !state.pump2.running) {
+                        if (state.pump1.lead && !state.pump1.fault) {
+                            state.pump1.running = true;
+                            addAlarm('INFO', 'AUTO-START: OHT below 40%. Duty Lead Pump-01 started.');
+                        } else if (!state.pump2.fault) {
+                            state.pump2.running = true;
+                            addAlarm('INFO', 'AUTO-START: OHT below 40%. Duty Lead Pump-02 started.');
+                        }
+                    }
+                }
+
+                // If in ENERGY Saver Mode, during Peak Tariff, throttle pumping if OHT is safe (>30%)
+                if (state.mode === 'ENERGY' && state.todTariff === 'PEAK' && state.ohtLevel > 30.0) {
+                    if (state.pump1.running || state.pump2.running) {
+                        state.pump1.running = false;
+                        state.pump2.running = false;
+                        addAlarm('INFO', 'ToD Optimizer: Peak Tariff detected. Temporarily shedding pump load.');
+                    }
+                }
+            }
+
+            // Calculate Flow Rates & Power
+            let totalPumpFlow = 0;
+            let activePower = 0;
+
+            if (state.pump1.running) {
+                totalPumpFlow += 120.0;
+                activePower += 18.5;
+            }
+            if (state.pump2.running) {
+                totalPumpFlow += 120.0;
+                activePower += 18.5;
+            }
+
+            state.flowRate = totalPumpFlow;
+
+            // Pipeline Hydraulic Pressure Calculation (Hydrostatic head + pump boost - friction loss)
+            if (totalPumpFlow > 0) {
+                state.pressureBar = (totalPumpFlow / 120) * 4.2 - (state.leakFlow * 0.03) + (Math.random() * 0.1 - 0.05);
+            } else {
+                state.pressureBar = 0.5 + (Math.random() * 0.05); // Static head
+            }
+
+            // Mass Balance Dynamic Simulation
+            // Sump Level change: Inflow - Total Pump Outflow
+            const sumpDeltaPct = ((state.sumpInflow - totalPumpFlow) / 5000) * 1.5;
+            state.sumpLevel = Math.max(5, Math.min(98, state.sumpLevel + sumpDeltaPct));
+
+            // OHT Level change: Pump Inflow - (Consumer Demand + Leak)
+            const deliveredToOHT = Math.max(0, totalPumpFlow - state.leakFlow);
+            const ohtDeltaPct = ((deliveredToOHT - state.dmaDemand) / 5000) * 1.5;
+            state.ohtLevel = Math.max(5, Math.min(99, state.ohtLevel + ohtDeltaPct));
+
+            // Energy Accumulation (kWh = kW * dt / 3600)
+            state.energyAccumKwh += (activePower * 1) / 3600;
+            document.getElementById('kpi-kwh').innerText = `${state.energyAccumKwh.toFixed(1)} kWh`;
+
+            // Non-Revenue Water (NRW) Calculation
+            // NRW % = (Leak Flow / Inflow) * 100
+            let nrwPct = totalPumpFlow > 0 ? (state.leakFlow / totalPumpFlow) * 100 : 0;
+            nrwPct = Math.max(3.8, nrwPct); // baseline background loss
+            document.getElementById('kpi-nrw').innerText = `${nrwPct.toFixed(1)} %`;
+            const nrwStatus = document.getElementById('kpi-nrw-status');
+            if (nrwPct > 15) {
+                nrwStatus.innerText = "CRITICAL: Exceeds 15% Maximum Loss Limit!";
+                nrwStatus.className = "text-[11px] text-red-400 font-bold";
+            } else {
+                nrwStatus.innerText = "Within Industry Standard Benchmark (<15%)";
+                nrwStatus.className = "text-[11px] text-slate-400";
+            }
+
+            // Hydraulic Head in meters = pressure in bar * 10.197
+            const headMeters = state.pressureBar * 10.197;
+            document.getElementById('kpi-head').innerText = `${headMeters.toFixed(1)} m`;
+
+            // Update SVG & UI DOM Elements
+            // 1. Sump Water Level
+            const sumpWaterHeight = (state.sumpLevel / 100) * 176;
+            const sumpWaterY = 180 - sumpWaterHeight;
+            const sumpRect = document.getElementById('sump-water');
+            sumpRect.setAttribute('height', Math.max(4, sumpWaterHeight));
+            sumpRect.setAttribute('y', Math.max(2, sumpWaterY));
+            document.getElementById('sump-level-text').innerText = `${state.sumpLevel.toFixed(0)}%`;
+
+            // 2. OHT Water Level
+            const ohtWaterHeight = (state.ohtLevel / 100) * 86;
+            const ohtWaterY = 90 - ohtWaterHeight;
+            const ohtRect = document.getElementById('oht-water');
+            ohtRect.setAttribute('height', Math.max(4, ohtWaterHeight));
+            ohtRect.setAttribute('y', Math.max(2, ohtWaterY));
+            document.getElementById('oht-level-text').innerText = `${state.ohtLevel.toFixed(0)}%`;
+
+            // 3. Pump 1 Visuals
+            const p1Ring = document.getElementById('p1-ring');
+            const p1Impeller = document.getElementById('p1-impeller');
+            const p1Box = document.getElementById('p1-status-box');
+            const p1Text = document.getElementById('p1-status-text');
+            const p1Kw = document.getElementById('p1-kw');
+
+            if (state.pump1.running) {
+                p1Ring.setAttribute('stroke', '#10b981');
+                p1Impeller.classList.add('pump-spinning');
+                p1Box.setAttribute('fill', '#065f46');
+                p1Box.setAttribute('stroke', '#10b981');
+                p1Text.setAttribute('fill', '#a7f3d0');
+                p1Text.textContent = "RUNNING";
+                p1Kw.textContent = "18.5 kW | 1450 RPM";
+                document.getElementById('pipe-inflow-1').className = "pipe-flow";
+                document.getElementById('pipe-outflow-1').className = "pipe-flow";
+            } else if (state.pump1.fault) {
+                p1Ring.setAttribute('stroke', '#ef4444');
+                p1Impeller.classList.remove('pump-spinning');
+                p1Box.setAttribute('fill', '#7f1d1d');
+                p1Box.setAttribute('stroke', '#ef4444');
+                p1Text.setAttribute('fill', '#fecaca');
+                p1Text.textContent = "TRIPPED";
+                p1Kw.textContent = "0.0 kW | FAULT";
+                document.getElementById('pipe-inflow-1').className = "pipe-stopped";
+                document.getElementById('pipe-outflow-1').className = "pipe-stopped";
+            } else {
+                p1Ring.setAttribute('stroke', '#64748b');
+                p1Impeller.classList.remove('pump-spinning');
+                p1Box.setAttribute('fill', '#334155');
+                p1Box.setAttribute('stroke', '#64748b');
+                p1Text.setAttribute('fill', '#cbd5e1');
+                p1Text.textContent = "STOPPED";
+                p1Kw.textContent = "0.0 kW | 0 RPM";
+                document.getElementById('pipe-inflow-1').className = "pipe-stopped";
+                document.getElementById('pipe-outflow-1').className = "pipe-stopped";
+            }
+
+            // 4. Pump 2 Visuals
+            const p2Ring = document.getElementById('p2-ring');
+            const p2Impeller = document.getElementById('p2-impeller');
+            const p2Box = document.getElementById('p2-status-box');
+            const p2Text = document.getElementById('p2-status-text');
+            const p2Kw = document.getElementById('p2-kw');
+
+            if (state.pump2.running) {
+                p2Ring.setAttribute('stroke', '#10b981');
+                p2Impeller.classList.add('pump-spinning');
+                p2Box.setAttribute('fill', '#065f46');
+                p2Box.setAttribute('stroke', '#10b981');
+                p2Text.setAttribute('fill', '#a7f3d0');
+                p2Text.textContent = "RUNNING";
+                p2Kw.textContent = "18.5 kW | 1450 RPM";
+                document.getElementById('pipe-inflow-2').className = "pipe-flow";
+                document.getElementById('pipe-outflow-2').className = "pipe-flow";
+            } else {
+                p2Ring.setAttribute('stroke', '#64748b');
+                p2Impeller.classList.remove('pump-spinning');
+                p2Box.setAttribute('fill', '#334155');
+                p2Box.setAttribute('stroke', '#64748b');
+                p2Text.setAttribute('fill', '#cbd5e1');
+                p2Text.textContent = "STANDBY";
+                p2Kw.textContent = "0.0 kW | 0 RPM";
+                document.getElementById('pipe-inflow-2').className = "pipe-stopped";
+                document.getElementById('pipe-outflow-2').className = "pipe-stopped";
+            }
+
+            // Main pipe animation
+            if (state.pump1.running || state.pump2.running) {
+                document.getElementById('pipe-main').className = "pipe-flow";
+            } else {
+                document.getElementById('pipe-main').className = "pipe-stopped";
+            }
+
+            // Instruments
+            document.getElementById('ft101-flow').textContent = state.flowRate.toFixed(0);
+            document.getElementById('pt101-press').textContent = state.pressureBar.toFixed(1);
+            document.getElementById('dma-flow-text').textContent = `${state.dmaDemand.toFixed(0)} m³/hr`;
+
+            // PLC Matrix Status Indicators
+            const dryRunBadge = document.getElementById('logic-dryrun');
+            if (state.sumpLevel <= 15) {
+                dryRunBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-red-950 text-red-400 border border-red-800 animate-pulse";
+                dryRunBadge.innerText = "TRIPPED (LOW-LOW)";
+            } else {
+                dryRunBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800";
+                dryRunBadge.innerText = "CLOSED (HEALTHY)";
+            }
+
+            const overflowBadge = document.getElementById('logic-overflow');
+            if (state.ohtLevel >= 95) {
+                overflowBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800";
+                overflowBadge.innerText = "TRIPPED (HIGH-HIGH)";
+            } else {
+                overflowBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800";
+                overflowBadge.innerText = "CLOSED (PERMITTED)";
+            }
+
+            const massBalanceBadge = document.getElementById('logic-massbalance');
+            if (state.leakFlow > 10) {
+                massBalanceBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-red-950 text-red-400 border border-red-800 animate-pulse";
+                massBalanceBadge.innerText = "LEAK ALARM (ΔQ > 15%)";
+            } else {
+                massBalanceBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800";
+                massBalanceBadge.innerText = "BALANCED (<5%)";
+            }
+
+            // Update Chart
+            trendChart.data.datasets[0].data.shift();
+            trendChart.data.datasets[0].data.push(state.ohtLevel);
+
+            trendChart.data.datasets[1].data.shift();
+            trendChart.data.datasets[1].data.push(state.pressureBar);
+
+            trendChart.update();
+
+        }, 1000);
+    </script>
+</body>
+</html>
