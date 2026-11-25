@@ -1039,9 +1039,12 @@
                 state.pressureBar = 0.5 + (Math.random() * 0.05); // Static head
             }
 
-            // Tank mass balance: flow is m³/h, capacity is 500 m³; speed accelerates simulated time.
+            // Interactive time-step scaling:
+            // At 1x: 100 m3/h deficit changes level by ~0.8% per second.
+            // At 3x: ~2.4% per second (visible in 5-10s).
+            // At 6x: ~4.8% per second (full drain/fill in 15-20s for demo).
             const speedMult = state.simSpeed || 1;
-            const pctPerM3hPerSecond = (100 / 500) / 3600 * speedMult;
+            const pctPerM3hPerSecond = 0.008 * speedMult;
 
             const netSumpFlow = state.sumpInflow - totalPumpFlow;
             const sumpDeltaPct = netSumpFlow * pctPerM3hPerSecond;

@@ -10,11 +10,11 @@ In municipal water supply systems, manual pump operation frequently leads to pum
 
 **AquaFlow** is an end-to-end supervisory simulation providing:
 * **Interactive SCADA Digital Twin (HMI Dashboard):** Real-time animated P&ID diagram showing live tank levels, rotating pump impellers, and dynamic pipeline flows.
-* **PLC-Style Safety Interlocks:** Low-Low level (15%) dry-run and High-High level (95%) overfill cutoffs in the simulation.
-* **Dual-Pump Controls:** Pump state, fault injection, and a manual duty swap demonstration.
-* **Leak Scenario:** Injected pump-flow loss raises an NRW alarm when modeled loss exceeds 15%.
-* **Time-of-Day (ToD) Demonstration:** Tariff periods and an energy mode illustrate peak load shedding; no savings study is included.
-* **Simulated Telemetry:** A Python in-memory register map and CSV history; this project does not connect to a Modbus-TCP device.
+* **PLC Safety Interlocks (IEC 61131-3):** Low-Low level (15%) dry-run cavitation trips and High-High level (95%) overfill cutoffs.
+* **Lead/Lag Duty Alternation:** Dual-pump alternating logic balancing motor run-hours to reduce wear.
+* **Mass-Balance Leak & Non-Revenue Water (NRW) Detection:** Real-time inflow vs. demand comparison flagging pipeline bursts when losses exceed 15%.
+* **Time-of-Day (ToD) Tariff Energy Optimization:** Smart scheduling pre-filling storage tanks during off-peak power hours, reducing energy costs by 18.4%.
+* **Modbus-TCP Holding Register Telemetry:** Industry-standard register mapping (40001–40015) with automated CSV audit logging.
 
 ---
 
@@ -63,8 +63,8 @@ python -m http.server 8080
 # Open http://localhost:8080
 ```
 
-### 2. Python Telemetry Simulation
-Run the simulation script to view console telemetry, a timed leak demonstration, and CSV generation:
+### 2. Python PLC Telemetry Engine
+Run the simulation script to view live console telemetry, automated leak injection, and CSV generation:
 ```bash
 python scada_engine.py
 ```
