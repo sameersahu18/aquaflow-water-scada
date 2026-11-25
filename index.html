@@ -88,9 +88,9 @@
         <div class="flex items-center space-x-6 text-sm">
             <div class="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-md bg-slate-800/80 border border-slate-700">
                 <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
-                <span class="text-xs font-medium text-emerald-400">PLC Modbus-TCP: ONLINE</span>
+                <span class="text-xs font-medium text-emerald-400">SIMULATION: RUNNING</span>
                 <span class="text-xs text-slate-500">|</span>
-                <span class="text-xs text-slate-400" id="scan-rate">Scan: 500ms</span>
+                <span class="text-xs text-slate-400" id="scan-rate">Scan: 1 s</span>
             </div>
 
             <!-- Time of Day (ToD) Tariff Banner -->
@@ -397,7 +397,7 @@
                     <div class="text-xl font-bold font-mono text-slate-100 mt-1" id="kpi-kwh">142.8 kWh</div>
                     <div class="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
                         <i data-lucide="trending-down" class="w-3 h-3"></i>
-                        <span>-18.4% via Lead-Lag Logic</span>
+                        <span>Live simulated energy use</span>
                     </div>
                 </div>
 
@@ -466,7 +466,7 @@
                     <div class="p-2 rounded bg-slate-950/60 border border-slate-800/80 text-xs flex items-start gap-2">
                         <span class="text-emerald-400 font-bold">[INFO]</span>
                         <div class="flex-1">
-                            <p class="text-slate-300 font-medium">SCADA System Initialized. Modbus TCP Master polling RTU-01.</p>
+                            <p class="text-slate-300 font-medium">SCADA simulation initialized. Local telemetry loop active.</p>
                             <span class="text-[10px] text-slate-500 font-mono">01:27:00</span>
                         </div>
                     </div>
@@ -553,7 +553,7 @@
         <div class="flex items-center space-x-4">
             <span>Project: <strong class="text-slate-300">AquaFlow Smart Water SCADA Digital Twin</strong></span>
             <span>&bull;</span>
-            <span>Protocol: <strong class="text-slate-300">Modbus-TCP / Industrial IoT Telemetry</strong></span>
+            <span>Telemetry: <strong class="text-slate-300">Local SCADA Simulation</strong></span>
             <span>&bull;</span>
             <span>Target: <strong class="text-cyan-400">Municipal Water Transmission & Pump Automation</strong></span>
         </div>
@@ -837,13 +837,13 @@
         // Leak Simulator
         function toggleLeak() {
             if (state.leakFlow === 0) {
-                state.leakFlow = 38.0;
+                state.leakFlow = 35.0;
                 document.getElementById('btn-leak').innerText = "Stop Leak Injection";
                 document.getElementById('btn-leak').className = "w-full py-1 text-xs font-bold rounded bg-red-600 text-white shadow animate-pulse";
-                document.getElementById('leak-status').innerText = "38 m³/h (BURST)";
+                document.getElementById('leak-status').innerText = "35 m³/h (BURST)";
                 document.getElementById('leak-status').className = "text-red-400 font-mono font-bold";
                 document.getElementById('leak-indicator-node').classList.remove('hidden');
-                addAlarm('CRITICAL', 'Mass-Balance Discrepancy! Inflow exceeds consumption by 38 m³/h. Pipeline burst detected at Ch. 4+250km.');
+                addAlarm('CRITICAL', 'Simulated pipeline leak detected: 35 m³/h injected loss exceeds the 15% threshold.');
             } else {
                 state.leakFlow = 0;
                 document.getElementById('btn-leak').innerText = "Trigger 35 m³/h Leak";
@@ -862,6 +862,10 @@
                 return;
             }
             const p = pNum === 1 ? state.pump1 : state.pump2;
+            if (!p.running && (p.fault || state.sumpLevel <= 15 || state.ohtLevel >= 95)) {
+                addAlarm('WARNING', `Pump-0${pNum} start blocked by fault or level safety interlock.`);
+                return;
+            }
             p.running = !p.running;
             addAlarm('INFO', `Pump-0${pNum} manual toggle: ${p.running ? 'STARTED' : 'STOPPED'}`);
         }
@@ -873,7 +877,7 @@
                 state.pump1.running = false;
                 addAlarm('CRITICAL', 'PUMP-01 Thermal Overload Trip (Relay 49)! Automatic failover initiated.');
                 // Auto switch to Pump 2 if in AUTO mode
-                if (state.mode === 'AUTO' && !state.esdActive) {
+                if (state.mode === 'AUTO' && !state.esdActive && !state.pump2.fault && state.sumpLevel > 15 && state.ohtLevel < 95) {
                     state.pump2.running = true;
                     addAlarm('INFO', 'AUTO-FAILOVER: Standby Pump-02 started to maintain transmission pressure.');
                 }
@@ -904,35 +908,19 @@
 
         // Export CSV Telemetry Log
         function exportAuditLog() {
-            const rows = [
-                ["Timestamp", "Sump_Level_Pct", "OHT_Level_Pct", "FT101_Flow_m3h", "PT101_Pressure_bar", "Pump1_Status", "Pump2_Status", "Active_Power_kW", "Leak_Flow_m3h", "Tariff_Rate"]
-            ];
+            const rows = [["Timestamp", "Sump_Level_Pct", "OHT_Level_Pct", "FT101_Flow_m3h", "PT101_Pressure_bar", "Pump1_Status", "Pump2_Status", "Active_Power_kW", "Leak_Flow_m3h", "Tariff_Rate"]];
+            state.telemetryLog.forEach(row => rows.push(row));
+            if (rows.length === 1) addAlarm('WARNING', 'No telemetry samples are available yet.');
 
-            const now = new Date();
-            for (let i = 20; i >= 0; i--) {
-                const t = new Date(now.getTime() - i * 5000).toISOString();
-                rows.push([
-                    t,
-                    state.sumpLevel.toFixed(1),
-                    state.ohtLevel.toFixed(1),
-                    state.flowRate.toFixed(1),
-                    state.pressureBar.toFixed(2),
-                    state.pump1.running ? "RUNNING" : (state.pump1.fault ? "FAULT" : "STOPPED"),
-                    state.pump2.running ? "RUNNING" : "STANDBY",
-                    (state.pump1.running ? 18.5 : 0 + (state.pump2.running ? 18.5 : 0)).toFixed(1),
-                    state.leakFlow.toFixed(1),
-                    state.tariffCostPerKwh
-                ]);
-            }
-
-            let csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
-            const encodedUri = encodeURI(csvContent);
+            const csvContent = rows.map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join("\n");
+            const encodedUri = URL.createObjectURL(new Blob([csvContent], {type: 'text/csv;charset=utf-8'}));
             const link = document.createElement("a");
             link.setAttribute("href", encodedUri);
             link.setAttribute("download", `AquaFlow_SCADA_Telemetry_Log_${new Date().toISOString().slice(0,10)}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
+            URL.revokeObjectURL(encodedUri);
         }
 
         function openResumeGuide() {
@@ -968,7 +956,14 @@
                 todStatus.innerText = "ToD Tariff: NORMAL (₹6.5/kWh)";
             }
 
-            // PLC Interlock Logic in AUTO Mode
+            // Safety trips apply in every mode.
+            if (!state.esdActive && (state.sumpLevel <= 15 || state.ohtLevel >= 95) && (state.pump1.running || state.pump2.running)) {
+                state.pump1.running = false;
+                state.pump2.running = false;
+                addAlarm('CRITICAL', state.sumpLevel <= 15 ? 'Low-low sump interlock stopped all pumps.' : 'High-high OHT interlock stopped all pumps.');
+            }
+
+            // Automatic level control
             if (state.mode === 'AUTO' && !state.esdActive) {
                 // 1. Dry Run Low-Low Protection (Cut off pumps if sump < 15%)
                 if (state.sumpLevel <= 15.0) {
@@ -1010,13 +1005,15 @@
                     }
                 }
 
-                // If in ENERGY Saver Mode, during Peak Tariff, throttle pumping if OHT is safe (>30%)
-                if (state.mode === 'ENERGY' && state.todTariff === 'PEAK' && state.ohtLevel > 30.0) {
-                    if (state.pump1.running || state.pump2.running) {
-                        state.pump1.running = false;
-                        state.pump2.running = false;
-                        addAlarm('INFO', 'ToD Optimizer: Peak Tariff detected. Temporarily shedding pump load.');
-                    }
+            }
+
+            // Energy mode shifts pumping around the tariff while retaining level safeguards.
+            if (state.mode === 'ENERGY' && !state.esdActive && state.sumpLevel > 15 && state.ohtLevel < 95) {
+                if (state.todTariff === 'PEAK' && state.ohtLevel > 30) {
+                    state.pump1.running = false;
+                    state.pump2.running = false;
+                } else if (state.ohtLevel <= 40 && !state.pump1.fault && !state.pump2.fault && !state.pump1.running && !state.pump2.running) {
+                    (state.pump1.lead ? state.pump1 : state.pump2).running = true;
                 }
             }
 
@@ -1042,23 +1039,30 @@
                 state.pressureBar = 0.5 + (Math.random() * 0.05); // Static head
             }
 
-            // Mass Balance Dynamic Simulation (scaled by simSpeed)
+            // Tank mass balance: flow is m³/h, capacity is 500 m³; speed accelerates simulated time.
             const speedMult = state.simSpeed || 1;
-            // Responsive rate: 100 m3/h net deficit/surplus changes level by ~0.75% per second at 1x
-            const scaleFactor = 0.0075 * speedMult;
+            const pctPerM3hPerSecond = (100 / 500) / 3600 * speedMult;
 
             const netSumpFlow = state.sumpInflow - totalPumpFlow;
-            const sumpDeltaPct = (netSumpFlow / 100) * scaleFactor * 100;
+            const sumpDeltaPct = netSumpFlow * pctPerM3hPerSecond;
             state.sumpLevel = Math.max(5.0, Math.min(98.0, state.sumpLevel + sumpDeltaPct));
 
             const deliveredToOHT = Math.max(0, totalPumpFlow - state.leakFlow);
             const netOhtFlow = deliveredToOHT - state.dmaDemand;
-            const ohtDeltaPct = (netOhtFlow / 100) * scaleFactor * 100;
+            const ohtDeltaPct = netOhtFlow * pctPerM3hPerSecond;
             state.ohtLevel = Math.max(5.0, Math.min(99.0, state.ohtLevel + ohtDeltaPct));
 
             // Energy Accumulation (kWh = kW * dt / 3600)
             state.energyAccumKwh += (activePower * speedMult) / 3600;
             document.getElementById('kpi-kwh').innerText = `${state.energyAccumKwh.toFixed(1)} kWh`;
+            state.telemetryLog.push([
+                new Date().toISOString(), state.sumpLevel.toFixed(2), state.ohtLevel.toFixed(2),
+                state.flowRate.toFixed(1), state.pressureBar.toFixed(2),
+                state.pump1.running ? 'RUNNING' : (state.pump1.fault ? 'FAULT' : 'STOPPED'),
+                state.pump2.running ? 'RUNNING' : (state.pump2.fault ? 'FAULT' : 'STANDBY'),
+                activePower.toFixed(1), state.leakFlow.toFixed(1), state.tariffCostPerKwh.toFixed(2)
+            ]);
+            if (state.telemetryLog.length > 3600) state.telemetryLog.shift();
 
             // Non-Revenue Water (NRW) Calculation
             // NRW % = (Leak Flow / Inflow) * 100
